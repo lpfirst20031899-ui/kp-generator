@@ -1,0 +1,13 @@
+# Render Blueprint — один веб-сервіс: віддає сторінку + API + рахує номери КП у CRM.
+services:
+  - type: web
+    name: generator-kp
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python kp_proxy.py
+    envVars:
+      - key: KP_COUNTER_CRM       # зберігати глобальний номер КП у CRM (персистентно)
+        value: "1"
+      - key: CRM_TOKEN            # токен KeepinCRM (задати у налаштуваннях сервісу, не в коді)
+        sync: false
