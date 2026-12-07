@@ -94,6 +94,7 @@
   table.eq td:nth-child(n+3){white-space:nowrap}
   .kp-topay{text-align:right;font-weight:bold;font-size:13px;margin-top:10px;color:#111}
   .kp-words{text-align:right;color:#555;font-size:10px;margin-top:2px}
+  .kp-usd{color:#555;font-weight:normal}
   table.vig1{border-collapse:collapse;width:58%;font-size:12px;margin-top:14px}
   table.vig1 td{border:1px solid #c9c9c9;padding:6px 9px;color:#111}
   table.vig1 td.v{text-align:right;font-weight:bold;font-size:14px;white-space:nowrap}
@@ -334,6 +335,11 @@ let CFG=null, PREVIEW=null, DEAL=null, MODE="station", MOUNT_OVERRIDE=null, CUR_
 let FORMAT="ses", UPS_PANELS=false;   // формат КП і панелі в ДБЖ; монтаж — галочкою в ДБЖ
 
 const money = n => (Math.round(n*100)/100).toLocaleString("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₴";
+/* Долар у КП перераховується з курсу CRM (службовий товар SERVICE-USD-RATE), а не з НБУ:
+   обладнання в каталозі оцінене по тому ж курсу, інакше сума в $ розійшлася б із прайсом.
+   Курсу немає (CFG.usd_rate=0) — рядок лишається без долара: вигаданий курс гірше, ніж його відсутність. */
+const usd = n => CFG && CFG.usd_rate
+  ? ` <span class="kp-usd">≈ $${Math.round(n/CFG.usd_rate).toLocaleString("uk-UA")}</span>` : "";
 const int   = n => Math.round(n).toLocaleString("uk-UA");
 const today = () => { const d=new Date(); return String(d.getDate()).padStart(2,"0")+"."+String(d.getMonth()+1).padStart(2,"0")+"."+d.getFullYear(); };
 
@@ -377,7 +383,8 @@ async function boot(){
   const st=document.getElementById("station");
   CFG.stations.forEach(s=>st.add(new Option(s.name,s.name)));
   const inv=document.getElementById("inverter");
-  CFG.inverter_options.forEach(o=>inv.add(new Option(`${o.kw} кВт · ${o.phase==="3ф"?"3 фази":o.phase==="1ф"?"1 фаза":o.phase}`, JSON.stringify(o))));
+  // «під замовлення» підписуємо в самому рядку: монтаж обіцяють по даті, а цього інвертора на складі немає.
+  CFG.inverter_options.forEach(o=>inv.add(new Option(`${o.kw} кВт · ${o.phase==="3ф"?"3 фази":o.phase==="1ф"?"1 фаза":o.phase}${o.order?" · під замовлення":""}`, JSON.stringify(o))));
   const bm=document.getElementById("battModel");
   // У списку — без «Акумуляторна батарея»: воно є в кожній назві й з'їдає всю ширину поля.
   // У самому КП назва лишається повною, як у CRM.
@@ -730,9 +737,9 @@ async function renderKP(req,d){
      </table>
      ${d.discount ? `<div class="kp-topay">Загальна сума: ${money(d.total)}</div>
      <div class="kp-topay">${ubdTitle(d.discount_pct)}: −${money(d.discount)}</div>
-     <div class="kp-topay">До сплати: ${money(d.total_pay)}</div>
+     <div class="kp-topay">До сплати: ${money(d.total_pay)}${usd(d.total_pay)}</div>
      <div class="kp-words">(${wordsUAH(d.total_pay)})</div>`
-     : `<div class="kp-topay">До сплати: ${money(d.total)}</div>
+     : `<div class="kp-topay">До сплати: ${money(d.total)}${usd(d.total)}</div>
      <div class="kp-words">(${wordsUAH(d.total)})</div>`}`,
     chart,
     noPan ? "" : `<table class="vig1">

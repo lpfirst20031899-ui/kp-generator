@@ -201,6 +201,10 @@ MONTAZH_ID    = 8201217   # Монтажні та пусконалагоджув
 # Оборудование берём ТОЛЬКО из папки «Товари в наявності» (id 53) — Deye, низьковольтне,
 # гибридные инверторы + LV-АКБ + панели. Другие категории (Solis/FOX/високовольтні) НЕ используем.
 IN_STOCK_CATEGORY_ID = 53
+# 16 і 18 кВт 1 фаза лежать не в папці наявності, а в «Deye Низьковольтні гібридні інвертори»
+# (id 15) зі статусом «під замовлення» — їх продають, тому генератор читає і цю папку
+# (Артём, 07.12.2026). Решта папки 15 стоїть у «Ні» і сюди не доїжджає.
+DEYE_LV_CATEGORY_ID = 15
 
 # Калькулятор монтажа (грн). Ключи покрытия крыши совпадают с опросником.
 # mount — як тип монтажу називається в позиції КП «Монтажні послуги (…)», за калькулятором.
@@ -416,9 +420,19 @@ def price_uah(p):
     if cur == "USD": return round(amt * usd_rate(), 2)
     return None  # EUR и прочее — не поддерживаем
 
-def in_stock(p):
-    """В наличии = кастомное поле «Наявність» == 'Так'."""
-    return (p.get("custom_fields") or {}).get("Наявність") == "Так"
+def sellable(p):
+    """Товар можна ставити в КП. «Під замовлення» приймається тільки з папки Deye LV (15):
+    у папці наявності (53) такого статусу немає, а у високовольтних і Solis/FOX під замовлення
+    лежить половина каталогу, яку ми не продаємо."""
+    st = (p.get("custom_fields") or {}).get("Наявність")
+    cid = (p.get("category") or {}).get("id")
+    if cid == DEYE_LV_CATEGORY_ID:
+        return st == "під замовлення"
+    return st == "Так"
+
+def on_order(p):
+    """Чи це позиція під замовлення — менеджеру це видно в списку інверторів."""
+    return (p.get("custom_fields") or {}).get("Наявність") == "під замовлення"
 
 def phase_of(title):
     t = (title or "").lower()
@@ -464,8 +478,9 @@ def catalog_grouped():
     prods = fetch_products()
     out = {"inverters": [], "batteries": [], "panels": [], "protection": []}
     for p in prods:
-        # только папка «Товари в наявності» (id 53) и только реально в наличии
-        if (p.get("category") or {}).get("id") != IN_STOCK_CATEGORY_ID or not in_stock(p):
+        # только папки «Товари в наявності» (53) и «Deye Низьковольтні гібридні інвертори» (15)
+        if (p.get("category") or {}).get("id") not in (IN_STOCK_CATEGORY_ID, DEYE_LV_CATEGORY_ID) \
+           or not sellable(p):
             continue
         uah = price_uah(p)
         if uah is None:  # EUR — пропускаем
@@ -473,7 +488,8 @@ def catalog_grouped():
         kind = classify(p)
         rec = {"id": p.get("id"), "sku": p.get("sku"), "title": p.get("title"),
                "uah": uah, "power": power_of(p), "vendor": vendor_of(p),
-               "phase": phase_of(p.get("title")), "unit": p.get("unit") or "шт"}
+               "phase": phase_of(p.get("title")), "unit": p.get("unit") or "шт",
+               "order": on_order(p)}
         if kind == "inverter":
             # только гибридные (для приватного дома)
             if "гібрид" in (p.get("title") or "").lower():
@@ -562,7 +578,7 @@ def inverter_options(cat):
         key = (x["power"], x["phase"])
         if x["power"] and key not in seen:
             seen.add(key)
-            res.append({"kw": x["power"], "phase": x["phase"]})
+            res.append({"kw": x["power"], "phase": x["phase"], "order": x["order"]})
     return res
 
 # ─────────────────────── КАЛЬКУЛЯТОРЫ ───────────────────────
@@ -1246,6 +1262,31 @@ def _selftest_panel():
     assert p["id"] == 8 and n == 10, (p, n)
     print("choose_panel (модель і кількість від менеджера) — OK")
 
+def _selftest_sellable():
+    """Сторож джерел каталогу: 16 і 18 кВт 1 фаза живуть у папці 15 «під замовлення», і тільки
+    там цей статус приймається. Високовольтні під замовлення й «Ні» з папки 15 до КП не доходять."""
+    def prod(pid, cid, title, st, power):
+        return {"id": pid, "sku": None, "title": title, "unit": "шт",
+                "currency": "UAH", "price_amount": 1000.0,   # UAH — щоб сторож не ліз за курсом у CRM
+                "category": {"id": cid},
+                "custom_fields": {"Наявність": st, "Потужність": power}}
+    fixture = [
+        prod(1, 53, "Гібридний інвертор Deye WiFi (10 kW, 1 фаза, 2 MPPT, LV)", "Так", 10),
+        prod(2, 15, "Гібридний інвертор  Deye WiFi (16 kW, 1 фази, 2 MPPT, LV)", "під замовлення", 16),
+        prod(3, 15, "Гібридний інвертор DEYE 18KW 48V 3 MPPT Wi-Fi 220V 1 фаза", "під замовлення", 18),
+        prod(4, 15, "Гібридний інвертор Deye WiFi (5 kW, 1 фаза, 2 MPPT, LV)", "Ні", 5),
+        prod(5, 24, "Гібридний інвертор  Deye WiFi (20 kW, 3 фази, 2 MPPT, HV)", "під замовлення", 20),
+        prod(6, 53, "Гібридний інвертор Deye WiFi (30 kW, 3 фази, 2 MPPT, LV)", "під замовлення", 30),
+    ]
+    real, _cache["products"], _cache["t"] = _cache["products"], fixture, time.time()
+    try:
+        opts = inverter_options(catalog_grouped())
+    finally:
+        _cache["products"], _cache["t"] = real, 0
+    assert [(o["kw"], o["phase"], o["order"]) for o in opts] == [
+        (10.0, "1ф", False), (16.0, "1ф", True), (18.0, "1ф", True)], opts
+    print("джерела інверторів (16 і 18 кВт під замовлення з папки 15) — OK")
+
 def fetch_deal(url):
     aid = deal_id_from_url(url)
     if not aid:
@@ -1462,6 +1503,7 @@ if __name__ == "__main__":
         _selftest_phones()
         _selftest_ukrsib()
         _selftest_panel()
+        _selftest_sellable()
         _selftest_protection()
         _selftest_rates()
         _selftest_mounting()
